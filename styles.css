@@ -769,3 +769,21 @@ body[data-theme="gothic"] .shelf-board{
   border-top-color:#514d5e;
 }
 body[data-theme="gothic"] .card::before{ opacity:.75; }
+
+/* 保管できていないときの報せ */
+.save-warn{
+  position:fixed; left:0; right:0; top:0; z-index:90;
+  background:var(--oxblood); color:#f6ead2;
+  font-family:var(--sans); font-size:12px; letter-spacing:.06em; text-align:center;
+  padding:calc(7px + env(safe-area-inset-top)) 14px 7px;
+  box-shadow:0 2px 10px rgba(0,0,0,.4);
+}
+.save-warn strong{ color:#fff3dc; }
+
+/* 報せの中の「元に戻す」 */
+.toast-undo{
+  margin-left:10px; background:none; border:0; cursor:pointer;
+  border-bottom:1px solid var(--gold); color:var(--gold-2);
+  font-family:var(--sans); font-size:12px; letter-spacing:.08em; padding:0 0 1px;
+}
+.toast-undo:hover{ color:#fff1cf; }

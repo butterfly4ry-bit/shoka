@@ -25,18 +25,72 @@ const themeOf = key => THEMES.find(t => t.key === key) || THEMES[0];
 let query = '';
 let deferredInstall = null;
 
-function load() {
+/* ---------- 蔵（保管所） ----------
+   localStorage はおよそ五百万字で頭打ちになり、超えると黙って書けなくなる。
+   蔵書が増えても困らないよう、本体は IndexedDB に納める。
+   古い端末のために、localStorage も最後の手だてとして残す。 */
+const DB_NAME = 'shoka.library';
+const DOC_ID = 'state';
+let db = null;
+let dirty = false, saving = false, saveTimer = null, storeBroken = false;
+
+function openStore() {
+  if (db) return Promise.resolve(db);
+  return new Promise((res, rej) => {
+    if (!window.indexedDB) return rej(new Error('IndexedDB が使えません'));
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const d = req.result;
+      if (!d.objectStoreNames.contains('doc')) d.createObjectStore('doc');
+    };
+    req.onsuccess = () => { db = req.result; res(db); };
+    req.onerror = () => rej(req.error);
+  });
+}
+function docGet() {
+  return new Promise((res, rej) => {
+    const r = db.transaction(['doc'], 'readonly').objectStore('doc').get(DOC_ID);
+    r.onsuccess = () => res(r.result || null);
+    r.onerror = () => rej(r.error);
+  });
+}
+function docPut(doc) {
+  return new Promise((res, rej) => {
+    const t = db.transaction(['doc'], 'readwrite');
+    t.objectStore('doc').put(doc, DOC_ID);
+    t.oncomplete = res;
+    t.onerror = () => rej(t.error);
+    t.onabort = () => rej(t.error);
+  });
+}
+
+async function load() {
+  let parsed = null;
+  let movedIn = false;
+
   try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      state.works = Array.isArray(parsed.works) ? parsed.works.map(normalize) : [];
-      state.settings = Object.assign(state.settings, parsed.settings || {});
-      state.shelves = Array.isArray(parsed.shelves) ? parsed.shelves : [];
-      state.current = parsed.current || '';
-      if (state.settings.shelfMode === 'timeline') state.settings.shelfMode = 'world';
-    }
-  } catch (e) { console.warn('蔵書の読み込みに失敗しました', e); }
+    await openStore();
+    parsed = await docGet();
+  } catch (e) {
+    console.warn('蔵を開けません', e);
+    storeBroken = true;
+  }
+
+  // 蔵が空なら、古い保管所（localStorage）から引き継ぐ
+  if (!parsed) {
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (raw) { parsed = JSON.parse(raw); movedIn = true; }
+    } catch (e) { console.warn('古い蔵書の読み込みに失敗しました', e); }
+  }
+
+  if (parsed) {
+    state.works = Array.isArray(parsed.works) ? parsed.works.map(normalize) : [];
+    state.settings = Object.assign(state.settings, parsed.settings || {});
+    state.shelves = Array.isArray(parsed.shelves) ? parsed.shelves : [];
+    state.current = parsed.current || '';
+    if (state.settings.shelfMode === 'timeline') state.settings.shelfMode = 'world';
+  }
 
   // はじめて開いたときは、表と裏の二つの棚を建てる
   if (!state.shelves.length) {
@@ -49,6 +103,13 @@ function load() {
   // 棚を持たない蔵書は、はじめの棚に納める
   const first = state.shelves[0].id;
   for (const w of state.works) if (!w.shelf || !state.shelves.some(s => s.id === w.shelf)) w.shelf = first;
+
+  // 引っ越してきたときは、すぐ新しい蔵に納め直す（古い方は控えとして残す）
+  if (movedIn && !storeBroken) {
+    try { await docPut(snapshot()); console.info('蔵書を新しい蔵へ移しました'); }
+    catch (e) { console.error('引っ越しに失敗しました', e); }
+  }
+  if (navigator.storage?.persist) { try { await navigator.storage.persist(); } catch (e) {} }
 }
 
 // いまの棚の蔵書だけを見る
@@ -59,16 +120,54 @@ function shelfNow() {
   return state.shelves.find(s => s.id === state.current) || state.shelves[0];
 }
 
+function snapshot() {
+  return {
+    works: state.works, shelves: state.shelves, current: state.current,
+    settings: state.settings, savedAt: Date.now()
+  };
+}
+
+// 書き込みは少し待ってからまとめて行う（打つたびに蔵を開けないように）
 function save() {
+  dirty = true;
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => { saveTimer = null; flush(); }, 180);
+}
+
+async function flush() {
+  if (saving || !dirty) return;
+  saving = true;
+  dirty = false;
+  const doc = snapshot();
   try {
-    localStorage.setItem(KEY, JSON.stringify({
-      works: state.works, shelves: state.shelves, current: state.current,
-      settings: state.settings, savedAt: Date.now()
-    }));
+    if (storeBroken) throw new Error('蔵が開いていません');
+    await docPut(doc);
+    warnSave(false);
   } catch (e) {
-    toast('保管に失敗しました（容量超過かもしれません）');
-    console.error(e);
+    console.error('蔵に納められません', e);
+    try {                                   // 最後の手だて
+      localStorage.setItem(KEY, JSON.stringify(doc));
+      warnSave(false);
+    } catch (e2) {
+      console.error(e2);
+      warnSave(true);
+    }
+  } finally {
+    saving = false;
+    if (dirty) flush();
   }
+}
+
+// 納められていないときは、消えずに残る報せを出す
+function warnSave(on) {
+  let bar = $('#save-warn');
+  if (!on) { if (bar) bar.remove(); return; }
+  if (bar) return;
+  bar = document.createElement('div');
+  bar.id = 'save-warn';
+  bar.className = 'save-warn';
+  bar.innerHTML = '蔵書を保管できていません。書庫から <strong>JSONで保存</strong> して控えを取ってください。';
+  document.body.appendChild(bar);
 }
 
 function normalize(w) {
@@ -119,12 +218,15 @@ function countChars(s) { return (s || '').replace(/\s/g, '').length; }
 function fmtCount(n) { return n >= 10000 ? (n / 10000).toFixed(1) + '万字' : n + '字'; }
 
 let toastTimer = null;
-function toast(msg) {
+function toast(msg, undo) {
   const el = $('#toast');
-  el.textContent = msg;
+  el.innerHTML = esc(msg) + (undo ? ' <button class="toast-undo">元に戻す</button>' : '');
   el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; }, 2600);
+  if (undo) {
+    $('.toast-undo', el).addEventListener('click', () => { el.hidden = true; undo(); });
+  }
+  toastTimer = setTimeout(() => { el.hidden = true; }, undo ? 10000 : 2600);
 }
 
 function hue(str) {
@@ -760,14 +862,16 @@ function renderSeries(name) {
       <button class="btn ghost" id="rename-series">連作名を改める</button>
       <button class="btn ghost" id="to-world">叢書に入れる</button>
       ${state.shelves.length > 1 ? '<button class="btn ghost" id="to-shelf">別の棚へ移す</button>' : ''}
-      <span class="spacer"></span>
       <button class="btn ghost" id="share-series">この連作を共有URLにする</button>
+      <span class="spacer"></span>
+      <button class="btn danger" id="drop-series">この連作を除籍</button>
     </div>`;
   bindCards();
   $('#rename-series').addEventListener('click', () => renameGroup('series', name));
   if ($('#to-shelf')) $('#to-shelf').addEventListener('click', () => moveDialog(works, name));
   $('#to-world').addEventListener('click', () => assignWorld(name));
   $('#share-series').addEventListener('click', () => shareDialog(works, name));
+  $('#drop-series').addEventListener('click', () => removeGroup(works, name, '連作'));
 }
 
 /* ---------- 叢書（まとまり） ---------- */
@@ -803,8 +907,9 @@ function renderWorld(name) {
       <button class="btn" onclick="location.hash='/new'">この叢書に一編を加える</button>
       <button class="btn ghost" id="rename-world">叢書名を改める</button>
       ${state.shelves.length > 1 ? '<button class="btn ghost" id="to-shelf-w">別の棚へ移す</button>' : ''}
-      <span class="spacer"></span>
       <button class="btn ghost" id="share-world">この叢書を共有URLにする</button>
+      <span class="spacer"></span>
+      <button class="btn danger" id="drop-world">この叢書を除籍</button>
     </div>`;
   bindCards();
   $$('[data-fold]').forEach(b => b.addEventListener('click', () => {
@@ -814,6 +919,7 @@ function renderWorld(name) {
   $('#rename-world').addEventListener('click', () => renameGroup('world', name));
   if ($('#to-shelf-w')) $('#to-shelf-w').addEventListener('click', () => moveDialog(works, name));
   $('#share-world').addEventListener('click', () => shareDialog(works, name));
+  $('#drop-world').addEventListener('click', () => removeGroup(works, name, '叢書'));
 }
 
 // 連作ひとまとまり（折り畳める）
@@ -1074,12 +1180,31 @@ function renderArchive() {
         </div>
       </div>
       <div class="panel">
+        <h3>保 管 の 具 合</h3>
+        <p class="one-line">蔵書はこの端末の中に納められます。空きが尽きると新しい蔵書を保管できなくなります。</p>
+        <p class="status" id="lib-usage">調べています…</p>
+      </div>
+
+      <div class="panel">
         <h3>始 末</h3>
         <p>この端末に保管された蔵書をすべて消します。書き出しを済ませてからどうぞ。</p>
         <div class="btnrow"><button class="btn danger" id="wipe">書架を空にする</button></div>
       </div>
     </div>`;
   bindCards();
+
+  const usage = $('#lib-usage');
+  if (usage) {
+    const mb = b => b >= 1048576 ? (b / 1048576).toFixed(1) + 'MB' : Math.round(b / 1024) + 'KB';
+    const own = new Blob([JSON.stringify(snapshot())]).size;
+    const where = storeBroken ? '旧い保管所（五百万字ほどで頭打ちになります）' : '蔵（容量に余裕があります）';
+    usage.textContent = `蔵書の大きさ ${mb(own)}　·　保管先 ${where}`;
+    if (navigator.storage?.estimate) {
+      navigator.storage.estimate().then(e => {
+        if (e.quota) usage.textContent += `　·　まだ置ける目安 ${mb(Math.max(0, e.quota - (e.usage || 0)))}`;
+      }).catch(() => {});
+    }
+  }
 
   $('#imp-paste').addEventListener('click', () => importDialog());
   $('#imp-file').addEventListener('click', importFile);
@@ -1360,6 +1485,31 @@ function renameGroup(field, oldName) {
   });
 }
 
+// 連作や叢書を、まとまりごと除籍する（直後なら元に戻せる）
+function removeGroup(works, label, what) {
+  const n = works.length;
+  confirmDialog(
+    what + 'をまとめて除籍しますか',
+    `「${label}」の ${n} 編を、まとめて書架から取り除きます。` +
+    (what === '叢書' ? '中の連作も単巻も、すべて取り除きます。' : '') +
+    '　直後であれば「元に戻す」で戻せます。',
+    () => {
+      const ids = new Set(works.map(w => w.id));
+      const removed = state.works.filter(w => ids.has(w.id));
+      state.works = state.works.filter(w => !ids.has(w.id));
+      save();
+      go('/');
+      render();
+      toast(n + ' 編を除籍しました', () => {
+        state.works.push(...removed);
+        save();
+        toast('書架に戻しました');
+        render();
+      });
+    }
+  );
+}
+
 // 連作まるごとを、ひとつの叢書に入れる
 function assignWorld(seriesName) {
   const members = lib().filter(w => w.series === seriesName);
@@ -1436,8 +1586,8 @@ async function handleImportHash() {
   }
 }
 
-function init() {
-  load();
+async function init() {
+  await load();
   $('#btn-new').addEventListener('click', () => go('/new'));
   $('#btn-archive').addEventListener('click', () => go('/archive'));
   $('#btn-sound').addEventListener('click', () => go('/sound'));
@@ -1475,6 +1625,11 @@ function init() {
   });
 
   applyTheme();
+  // 画面を閉じる間際にも、書き残しがあれば流し込む
+  const lastChance = () => { if (dirty || saveTimer) { clearTimeout(saveTimer); saveTimer = null; flush(); } };
+  window.addEventListener('pagehide', lastChance);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) lastChance(); });
+
   Sound.init();
   handleImportHash().then(handled => { if (!handled) render(); else updateStat(); });
 
