@@ -312,9 +312,19 @@ function ornament(seed, flip) {
 }
 
 // 背表紙一冊分。話数が多いほど厚く、高さは題名から少しずつ変える。
+// 背の厚み。棚ごとに「揃える」か「話数で変える」かを選べる。
+const EVEN_WIDTH = 44;            // 揃えたときの厚み（二話ぶんの背に合わせた）
+function widthMode() {
+  return shelfNow().width === 'count' ? 'count' : 'even';
+}
+function spineWidth(item) {
+  if (widthMode() === 'even') return EVEN_WIDTH;
+  return Math.round(Math.min(74, 27 + (item.count - 1) * 7 + Math.min(16, item.chars / 9000 * 16)));
+}
+
 function spineBook(item) {
   const t = spineTone(item.name);
-  const thick = Math.round(Math.min(74, 27 + (item.count - 1) * 7 + Math.min(16, item.chars / 9000 * 16)));
+  const thick = spineWidth(item);
   const high = (78 + (hue(item.name + '丈') % 6) * 4) / 100;   // 段の高さに対する割合
   const n = item.name.length;
   const size = n > 20 ? 10 : n > 16 ? 11 : n > 10 ? 12 : 13.5;
@@ -559,6 +569,14 @@ function shelfDialog() {
       <input id="sh-name" value="${esc(sh.name)}" maxlength="12" autocomplete="off" spellcheck="false">
     </div>
     <div class="field">
+      <label>背 の 厚 み</label>
+      <div class="opt-row">
+        <button class="chip" data-width="even" aria-pressed="${widthMode() === 'even'}">揃える</button>
+        <button class="chip" data-width="count" aria-pressed="${widthMode() === 'count'}">話数で変える</button>
+      </div>
+      <span class="hint">揃えると、何話の連作でも同じ厚みで並びます。話数は背の足元の数字で分かります。</span>
+    </div>
+    <div class="field">
       <label>装　い</label>
       <div class="opt-row">
         ${THEMES.map(t => `<button class="chip" data-theme="${t.key}" aria-pressed="${sh.theme === t.key}">${t.name}</button>`).join('')}
@@ -571,6 +589,13 @@ function shelfDialog() {
       <span class="spacer"></span>
       ${state.shelves.length > 1 ? '<button class="btn danger" id="sh-del">この棚を捨てる</button>' : ''}
     </div>`);
+
+  $$('[data-width]', el).forEach(b => b.addEventListener('click', () => {
+    sh.width = b.dataset.width;
+    save();
+    $$('[data-width]', el).forEach(x => x.setAttribute('aria-pressed', String(x.dataset.width === widthMode())));
+    if (location.hash === '#/' || location.hash === '') renderShelf();
+  }));
 
   $$('[data-theme]', el).forEach(b => b.addEventListener('click', () => {
     sh.theme = b.dataset.theme;
