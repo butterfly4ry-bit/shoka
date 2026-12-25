@@ -24,6 +24,8 @@ const THEMES = [
 const themeOf = key => THEMES.find(t => t.key === key) || THEMES[0];
 let query = '';
 let deferredInstall = null;
+let lastHash = '', cameFrom = '';   // 直前に見ていた画面
+let fromGroup = null;               // どのまとまりから話を開いたか
 
 /* ---------- 蔵（保管所） ----------
    localStorage はおよそ五百万字で頭打ちになり、超えると黙って書けなくなる。
@@ -864,6 +866,7 @@ function renderSeries(name) {
   if (!works.length) return go('/');
   const total = works.reduce((n, w) => n + countChars(w.body), 0);
   const lede = works.find(w => w.summary)?.summary || '';
+  const mark = markOf('s', name);
 
   view().innerHTML = `
     <div class="breadcrumb"><button data-go="/">書架</button> ／ 連作</div>
@@ -872,11 +875,13 @@ function renderSeries(name) {
       <h1>${esc(name)}</h1>
       ${lede ? `<p class="lede">${esc(lede)}</p>` : ''}
       <p class="meta">全 ${works.length} 話 &middot; ${fmtCount(total)} &middot; 最終更新 ${fmtDate(Math.max(...works.map(w => w.updatedAt)))}</p>
+      ${shioriLine(mark)}
     </div>
     <div class="section-head"><h2>目 次</h2><span class="count">contents</span></div>
     <ul class="toc">
       ${works.map((w, i) => `
-        <li><button data-go="/w/${encodeURIComponent(w.id)}">
+        <li class="${w.id === mark ? 'marked' : ''}"><button data-go="/w/${encodeURIComponent(w.id)}">
+          ${w.id === mark ? '<span class="shiori" aria-label="栞"></span>' : ''}
           <span class="num">${w.order != null ? '第' + w.order + '話' : String(i + 1).padStart(2, '0')}</span>
           <span class="ttl">${esc(w.title)}</span>
           <span class="sub">${fmtCount(countChars(w.body))}</span>
@@ -897,6 +902,7 @@ function renderSeries(name) {
   $('#to-world').addEventListener('click', () => assignWorld(name));
   $('#share-series').addEventListener('click', () => shareDialog(works, name));
   $('#drop-series').addEventListener('click', () => removeGroup(works, name, '連作'));
+  restoreMark(mark);
 }
 
 /* ---------- 叢書（まとまり） ---------- */
@@ -906,6 +912,7 @@ function renderWorld(name) {
   if (!works.length) return go('/');
   const total = works.reduce((n, w) => n + countChars(w.body), 0);
   const lede = works.find(w => w.summary)?.summary || '';
+  const mark = markOf('g', name);
 
   view().innerHTML = `
     <div class="breadcrumb"><button data-go="/">書架</button> ／ 叢書</div>
@@ -914,6 +921,7 @@ function renderWorld(name) {
       <h1>${esc(name)}</h1>
       ${lede ? `<p class="lede">${esc(lede)}</p>` : ''}
       <p class="meta">全 ${works.length} 編 &middot; ${sections.map(sec => esc(sec.kind) + ' ' + sec.works.length).join(' ／ ')} &middot; ${fmtCount(total)}</p>
+      ${shioriLine(mark)}
     </div>
     ${sections.map(sec => {
       const runs = runsOf(sec.works);
@@ -924,8 +932,8 @@ function renderWorld(name) {
         <span class="count">${sec.works.length} 編${sets ? '（連作 ' + sets + '）' : ''}</span>
       </div>
       ${runs.map(run => run.series && run.works.length > 1
-        ? runBlock(name, run)
-        : `<ul class="toc">${run.works.map(w => tocRow(w, w.series ? esc(w.series) : '単巻')).join('')}</ul>`
+        ? runBlock(name, run, mark)
+        : `<ul class="toc">${run.works.map(w => tocRow(w, w.series ? esc(w.series) : '単巻', w.id === mark)).join('')}</ul>`
       ).join('')}`;
     }).join('')}
     <div class="form-actions" style="margin-top:24px">
@@ -945,27 +953,31 @@ function renderWorld(name) {
   if ($('#to-shelf-w')) $('#to-shelf-w').addEventListener('click', () => moveDialog(works, name));
   $('#share-world').addEventListener('click', () => shareDialog(works, name));
   $('#drop-world').addEventListener('click', () => removeGroup(works, name, '叢書'));
+  restoreMark(mark);
 }
 
 // 連作ひとまとまり（折り畳める）
-function runBlock(world, run) {
+function runBlock(world, run, mark) {
   const folded = isFolded(world, run.series);
   const chars = run.works.reduce((n, w) => n + countChars(w.body), 0);
+  const holds = mark && run.works.some(w => w.id === mark);
   return `
-    <div class="run" data-folded="${folded}">
-      <button class="run-head" data-fold="${esc(run.series)}" aria-expanded="${!folded}">
+    <div class="run" data-folded="${folded}" ${holds ? 'data-holds="' + esc(mark) + '"' : ''}>
+      <button class="run-head${holds && folded ? ' marked' : ''}" data-fold="${esc(run.series)}" aria-expanded="${!folded}">
+        ${holds && folded ? '<span class="shiori" aria-label="栞"></span>' : ''}
         <span class="run-name">${esc(run.series)}</span>
         <span class="run-count">連作 全${run.works.length}話 &middot; ${fmtCount(chars)}</span>
         <span class="run-mark" aria-hidden="true">${folded ? '＋' : '−'}</span>
       </button>
-      <ul class="toc">${run.works.map(w => tocRow(w, null)).join('')}</ul>
+      <ul class="toc">${run.works.map(w => tocRow(w, null, w.id === mark)).join('')}</ul>
     </div>`;
 }
 
 // 目次の一行
-function tocRow(w, label) {
+function tocRow(w, label, marked) {
   return `
-    <li><button data-go="/w/${encodeURIComponent(w.id)}">
+    <li class="${marked ? 'marked' : ''}"><button data-go="/w/${encodeURIComponent(w.id)}">
+      ${marked ? '<span class="shiori" aria-label="栞"></span>' : ''}
       <span class="num">${w.order != null ? '第' + w.order + '話' : (w.pos != null ? esc(String(w.pos)) : '—')}</span>
       <span class="stack-t">
         <span class="ttl">${esc(w.title)}</span>
@@ -974,12 +986,65 @@ function tocRow(w, label) {
     </button></li>`;
 }
 
+/* ---------- 栞 ----------
+   連作・叢書ごとに、最後に開いた話を覚えておく。
+   その話から戻ってきたときは、そこまで送り直す。 */
+function markKey(kind, name) { return kind + '|' + state.current + '|' + name; }
+function markOf(kind, name) { return (state.settings.marks || {})[markKey(kind, name)] || ''; }
+function setMark(w) {
+  const m = state.settings.marks || (state.settings.marks = {});
+  if (w.series) m[markKey('s', w.series)] = w.id;
+  if (w.world) m[markKey('g', w.world)] = w.id;
+  if (w.series || w.world) save();
+}
+
+// 読んでいた話のところへ戻す（その話から来たときだけ）
+function restoreMark(id) {
+  if (!id || !cameFrom.startsWith('#/w/')) return;
+  cameFrom = '';
+  const btn = $(`.toc [data-go="/w/${encodeURIComponent(id)}"]`);   // 栞の札ではなく、目次の行へ
+  let target = btn ? btn.closest('li') : null;
+  // 畳まれた連作の中なら、その連作の見出しへ
+  if (target && target.offsetParent === null) {
+    const run = $(`.run[data-holds="${CSS.escape(id)}"]`);
+    target = run ? run.querySelector('.run-head') : null;
+  }
+  if (!target) return;
+  const send = () => target.scrollIntoView({ block: 'center' });
+  requestAnimationFrame(() => {
+    send();
+    setTimeout(send, 160);          // 戻り際の位置復元に負けないよう、もう一度
+    target.classList.add('flash');
+    setTimeout(() => target.classList.remove('flash'), 1600);
+  });
+}
+
+// 栞の札（その話へ飛べる）
+function shioriLine(id) {
+  const w = state.works.find(x => x.id === id);
+  if (!w) return '';
+  return `<p class="meta shiori-line">
+    <span class="shiori mini" aria-hidden="true"></span>
+    <button data-go="/w/${encodeURIComponent(w.id)}">栞　${esc(w.title)}</button>
+  </p>`;
+}
+
 /* ---------- 閲覧 ---------- */
 function renderReader(id) {
   const w = state.works.find(x => x.id === id);
   if (!w) return go('/');
   if (w.shelf !== state.current) { state.current = w.shelf; save(); applyTheme(); }
-  const useWorld = state.settings.shelfMode === 'world' && w.world;
+  setMark(w);                                   // ここまで読んだ、と栞を挟む
+
+  // 来た道を覚えておく。叢書から入ったなら、叢書へ戻す。
+  const fg = cameFrom.match(/^#\/g\/(.+)$/), fs = cameFrom.match(/^#\/series\/(.+)$/);
+  if (fg) fromGroup = { kind: 'g', name: decodeURIComponent(fg[1]) };
+  else if (fs) fromGroup = { kind: 's', name: decodeURIComponent(fs[1]) };
+  if (fromGroup && !(fromGroup.kind === 'g' ? w.world === fromGroup.name : w.series === fromGroup.name)) {
+    fromGroup = null;                           // 別のまとまりに移ったら忘れる
+  }
+
+  const useWorld = fromGroup ? fromGroup.kind === 'g' : (state.settings.shelfMode === 'world' && w.world);
   const sib = useWorld
     ? worldSequence(w.world)
     : (w.series ? lib().filter(x => x.series === w.series).sort(sortInSeries) : [w]);
@@ -1582,6 +1647,8 @@ function updateStat() {
 
 function render() {
   applyTheme();
+  cameFrom = lastHash;              // どの画面から来たか（栞を辿るため）
+  lastHash = location.hash;
   route();
   updateStat();
   const h = location.hash.replace(/^#/, '');

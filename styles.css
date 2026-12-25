@@ -787,3 +787,42 @@ body[data-theme="gothic"] .card::before{ opacity:.75; }
   font-family:var(--sans); font-size:12px; letter-spacing:.08em; padding:0 0 1px;
 }
 .toast-undo:hover{ color:#fff1cf; }
+
+/* ==========================================================================
+   栞（しおり）
+   最後に開いた話に挟まる。戻ってきたときは、そこまで送り直す。
+   ========================================================================== */
+.toc li.marked > button,
+.run-head.marked{ position:relative; padding-left:22px; }
+.toc li.marked > button{ background:linear-gradient(90deg, rgba(122,47,38,.10), transparent 46%); }
+
+.shiori{
+  position:absolute; left:4px; top:0;
+  width:10px; height:26px;
+  background:linear-gradient(180deg, var(--oxblood-2), var(--oxblood));
+  box-shadow:0 1px 2px rgba(40,27,15,.35);
+  clip-path:polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%);
+}
+.toc li.marked > button .shiori{ top:6px; }
+
+.shiori-line{
+  display:flex; align-items:center; gap:14px; position:relative;
+  margin-top:10px !important;
+}
+.shiori.mini{
+  position:static; width:8px; height:18px; flex:0 0 auto;
+}
+.shiori-line button{
+  background:none; border:0; padding:0; cursor:pointer;
+  font-family:var(--serif); font-size:13.5px; letter-spacing:.08em;
+  color:var(--oxblood); border-bottom:1px dotted var(--oxblood);
+}
+.shiori-line button:hover{ color:var(--oxblood-2); }
+
+/* 戻ってきた一瞬だけ、行を灯す */
+.flash{ animation:lamp 1.6s ease-out 1; }
+@keyframes lamp{
+  0%   { background-color:rgba(169,132,60,.34); }
+  100% { background-color:transparent; }
+}
+@media (prefers-reduced-motion: reduce){ .flash{ animation:none; } }
