@@ -1010,13 +1010,10 @@ function restoreMark(id) {
     target = run ? run.querySelector('.run-head') : null;
   }
   if (!target) return;
-  const send = () => target.scrollIntoView({ block: 'center' });
-  requestAnimationFrame(() => {
-    send();
-    setTimeout(send, 160);          // 戻り際の位置復元に負けないよう、もう一度
-    target.classList.add('flash');
-    setTimeout(() => target.classList.remove('flash'), 1600);
-  });
+  // 描画を待つと、遅い端末で元の位置が見えてしまう。その場で送る。
+  target.scrollIntoView({ block: 'center' });
+  target.classList.add('flash');
+  setTimeout(() => target.classList.remove('flash'), 1600);
 }
 
 // 栞の札（その話へ飛べる）
@@ -1027,6 +1024,17 @@ function shioriLine(id) {
     <span class="shiori mini" aria-hidden="true"></span>
     <button data-go="/w/${encodeURIComponent(w.id)}">栞　${esc(w.title)}</button>
   </p>`;
+}
+
+// 頭の帯の「← 叢書名」。読んでいる途中でも、開いた元の目次へ戻れる。
+function showBack(kind, name) {
+  const b = $('#btn-back');
+  b.hidden = !name;
+  if (!name) return;
+  b.textContent = '← ' + name;
+  b.title = name + 'に戻る';
+  b.setAttribute('aria-label', name + 'に戻る');
+  b.dataset.to = (kind === 'g' ? '/g/' : '/series/') + encodeURIComponent(name);
 }
 
 /* ---------- 閲覧 ---------- */
@@ -1051,6 +1059,7 @@ function renderReader(id) {
   const idx = sib.findIndex(x => x.id === w.id);
   const prev = sib[idx - 1], next = sib[idx + 1];
   const t = state.settings.tategaki;
+  showBack(useWorld ? 'g' : 's', useWorld ? w.world : w.series);
 
   view().innerHTML = `
     <div class="breadcrumb">
@@ -1654,6 +1663,7 @@ function render() {
   const h = location.hash.replace(/^#/, '');
   $('#btn-home').hidden = (h === '' || h === '/');
   document.body.dataset.view = h.startsWith('/w/') ? 'reader' : 'shelf';
+  if (!h.startsWith('/w/')) $('#btn-back').hidden = true;
 }
 
 async function handleImportHash() {
@@ -1683,6 +1693,7 @@ async function init() {
   $('#btn-new').addEventListener('click', () => go('/new'));
   $('#btn-archive').addEventListener('click', () => go('/archive'));
   $('#btn-sound').addEventListener('click', () => go('/sound'));
+  $('#btn-back').addEventListener('click', e => go(e.currentTarget.dataset.to));
   $('#btn-home').addEventListener('click', () => {
     $('#search').value = '';
     query = '';

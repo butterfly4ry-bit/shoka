@@ -105,6 +105,25 @@ button{ font:inherit; color:inherit; }
 
 /* 読んでいるあいだは、検索欄と収蔵・書庫を仕舞って帯を細くする */
 body[data-view="reader"] .topbar-tools{ display:none; }
+/* 開いた元の目次へ戻る釦。長い名は帯に収まるところで切る */
+body[data-view="reader"] .topbar-inner{ flex-wrap:nowrap; }
+body[data-view="reader"] .brand,
+body[data-view="reader"] #btn-home{ flex:0 0 auto; }
+#btn-back{
+  flex:0 1 auto; min-width:0;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+@media (min-width:561px){
+  body[data-view="reader"] #btn-back{ order:1; }
+}
+@media (max-width:560px){
+  /* 「書架へ」は右端のまま動かさず、その左に置く */
+  body[data-view="reader"] .topbar-inner{ gap:8px; }
+  body[data-view="reader"] #btn-home,
+  body[data-view="reader"] #btn-back{ padding-left:9px; padding-right:9px; font-size:13px; letter-spacing:.04em; }
+  #btn-back{ margin-left:auto; }
+  #btn-back:not([hidden]) + #btn-home{ margin-left:0; }
+}
 body[data-view="reader"] .topbar-inner{ padding-top:6px; padding-bottom:8px; }
 body[data-view="reader"] .brand-sub{ display:none; }
 body[data-view="reader"] .brand-name{ font-size:18px; letter-spacing:.22em; }
